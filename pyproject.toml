@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rdfp"
+version = "0.1.0"
+description = "Parallel fingerprint computation using the RDKit fingerprint generator API"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = [
+    "rdkit>=2022.3",
+    "numpy>=1.24",
+    "joblib>=1.3",
+    "joblib-progress>=1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "bump2version>=1.0",
+    "pre-commit>=3.7",
+    "pytest>=7.0",
+    "ruff>=0.4",
+]
+
+[project.urls]
+"Homepage" = "https://github.com/mireklzicar/rdkit-fp"
+"Repository" = "https://github.com/mireklzicar/rdkit-fp"
+"Issues" = "https://github.com/mireklzicar/rdkit-fp/issues"
+
+[project.scripts]
+rdfp = "rdfp.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rdfp", "src/rdkit_fp"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src",
+    "examples",
+    "tests",
+    "README.md",
+    "LICENSE",
+    "pyproject.toml",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
