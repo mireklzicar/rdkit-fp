@@ -86,9 +86,8 @@ def save_fps(
             )
         packed = pack_fps(fps.astype(np.uint8, copy=False))
         np.save(path, packed)
-        # Always save n_features for reliable unpacking
-        meta = {"n_features": fps.shape[1], "format": "packed", **(metadata or {})}
-        _save_json(meta, path.with_suffix(".json"))
+        if metadata:
+            _save_json(metadata, path.with_suffix(".json"))
 
     elif fmt == "pickle":
         payload: dict[str, Any] = {"fps": fps, **(metadata or {})}
@@ -123,7 +122,11 @@ def load_fps(
     elif fmt == "packed":
         packed = np.load(path)
         meta = _load_json_if_exists(path.with_suffix(".json"))
-        n_feat = n_features or meta.get("n_features")
+        n_feat = (
+            n_features
+            or meta.get("n_features")
+            or _load_json_if_exists(path.parent / "metadata.json").get("fp_size")
+        )
         fps = unpack_fps(packed, n_features=n_feat)
         return fps, meta
 

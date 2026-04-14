@@ -33,7 +33,7 @@ Simple run with explicit workers/chunk size:
 rdfp examples/chembl_1k.smi outputs/fps/ --workers -1 --chunk 100000
 ```
 
-Use IDs from a column and keep stable row mapping sidecars:
+Use IDs from a column and keep stable row mapping metadata:
 
 ```bash
 rdfp data/compounds.smi outputs/fps/ --smiles-col 0 --id-col 1
@@ -92,7 +92,7 @@ rdfp fps examples/chembl_1k.smi outputs/fps/ --save-mols outputs/mols/
 - `--input-smiles-col` (alias of `--smiles-col`)
 - `--id-col N` parse an input ID column if present
 - `--resume` skip existing chunk outputs
-- `--include-row-mapping` opt in to compact invalid-row `.index.json` sidecars
+- `--include-row-mapping` include compact invalid-row metadata in each chunk
 - `--format numpy|packed|pickle` (`pickle` default)
 
 ## Python API
@@ -129,7 +129,7 @@ outputs/fps/
 
 Each chunk stores only valid fingerprints in `fps`, and `metadata.json` summarizes totals for the whole run.
 
-If you enable `--include-row-mapping`, each chunk also gets a compact `.index.json` sidecar that records only invalid row positions plus per-chunk valid/invalid counts.
+If you enable `--include-row-mapping`, each chunk stores compact invalid-row metadata (`invalid_indices` and `invalid_row_indices`) alongside the chunk instead of writing a separate `.index.json` file.
 
 ## Compatibility and packaging
 

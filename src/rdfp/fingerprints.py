@@ -68,11 +68,7 @@ def _normalize_smiles_record(
     )
 
 
-def _index_sidecar_path(output_dir: Path, name_prefix: str, chunk_idx: int) -> Path:
-    return output_dir / f"{name_prefix}_{chunk_idx:04d}.index.json"
-
-
-def _invalid_index_sidecar(
+def _chunk_metadata(
     *,
     chunk_idx: int,
     chunk_start_index: int,
@@ -317,8 +313,8 @@ def smiles_to_fps_chunked(
         If given, also save each chunk's Mol objects as
         ``{save_mols_dir}/mols_NNNN.pkl``.
     include_row_mapping:
-        Write compact per-chunk invalid row metadata and ``.index.json``
-        sidecars. Disabled by default to minimize output size.
+        Write compact per-chunk invalid row metadata. Disabled by default to
+        minimize output size.
     resume:
         Skip chunks whose output file already exists and contains metadata with
         ``n_valid``/``n_invalid``.
@@ -355,8 +351,6 @@ def smiles_to_fps_chunked(
         chunk_start = records_chunk[0][0] if records_chunk else 0
         smiles_chunk = [rec[1] for rec in records_chunk]
         out_path = output_dir / f"{name_prefix}_{idx:04d}{_ext_for_format(fmt)}"
-        index_path = _index_sidecar_path(output_dir, name_prefix, idx)
-
         if resume and out_path.exists():
             existing_meta = _load_existing_chunk_meta(out_path, fmt)
             if existing_meta and {"n_valid", "n_invalid"} <= set(existing_meta):
@@ -440,39 +434,16 @@ def smiles_to_fps_chunked(
         invalid_rel_idx = np.flatnonzero(invalid_mask).tolist()
         invalid_row_idx = [records_chunk[i][0] for i in invalid_rel_idx]
 
-        chunk_meta = {
-            "chunk_idx": idx,
-            "chunk_start_index": chunk_start,
-            "n_smiles": len(smiles_chunk),
-            "n_valid": n_valid,
-            "n_invalid": n_invalid,
-            "fp_type": fp_type,
-            "fp_size": fp_size,
-            "count": count,
-            "fmt": fmt,
-            **dict(kwargs_frozen),
-        }
-        if include_row_mapping:
-            chunk_meta["invalid_indices"] = invalid_rel_idx
-            chunk_meta["invalid_row_indices"] = invalid_row_idx
-            chunk_meta["index_file"] = index_path.name
+        chunk_meta = _chunk_metadata(
+            chunk_idx=idx,
+            chunk_start_index=chunk_start,
+            n_rows=len(records_chunk),
+            n_valid=n_valid,
+            n_invalid=n_invalid,
+            invalid_indices=invalid_rel_idx if include_row_mapping else [],
+            invalid_row_indices=invalid_row_idx if include_row_mapping else [],
+        )
         save_fps(fps, out_path, fmt=fmt, metadata=chunk_meta)
-
-        if include_row_mapping:
-            with open(index_path, "w", encoding="utf-8") as f:
-                json.dump(
-                    _invalid_index_sidecar(
-                        chunk_idx=idx,
-                        chunk_start_index=chunk_start,
-                        n_rows=len(records_chunk),
-                        n_valid=n_valid,
-                        n_invalid=n_invalid,
-                        invalid_indices=invalid_rel_idx,
-                        invalid_row_indices=invalid_row_idx,
-                    ),
-                    f,
-                    indent=2,
-                )
 
         print(
             f"  chunk {idx:04d}: {len(smiles_chunk):,} SMILES → "
@@ -559,7 +530,6 @@ def fps_from_mol_files(
 
     for chunk_idx, mol_file in enumerate(mol_files):
         out_path = output_dir / f"{name_prefix}_{chunk_idx:04d}{_ext_for_format(fmt)}"
-        index_path = _index_sidecar_path(output_dir, name_prefix, chunk_idx)
         if resume and out_path.exists():
             existing_meta = _load_existing_chunk_meta(out_path, fmt)
             if existing_meta and {"n_valid", "n_invalid"} <= set(existing_meta):
@@ -567,7 +537,7 @@ def fps_from_mol_files(
                 n_invalid = int(existing_meta["n_invalid"])
                 total_valid += n_valid
                 total_invalid += n_invalid
-                n_rows = int(existing_meta.get("n_mols", n_valid + n_invalid))
+                n_rows = int(existing_meta.get("n_rows", existing_meta.get("n_mols", n_valid + n_invalid)))
                 total_seen += n_rows
                 print(
                     f"  chunk {chunk_idx:04d}: skipping existing output "
@@ -604,41 +574,18 @@ def fps_from_mol_files(
         else:
             dtype = np.int32 if count else np.uint8
             fps = np.empty((0, fp_size), dtype=dtype)
-        chunk_meta = {
-            "chunk_idx": chunk_idx,
-            "chunk_start_index": total_seen,
-            "source": str(mol_file),
-            "n_mols": len(mols),
-            "n_valid": n_valid,
-            "n_invalid": n_invalid,
-            "fp_type": fp_type,
-            "fp_size": fp_size,
-            "count": count,
-            "fmt": fmt,
-            **dict(kwargs_frozen),
-        }
-        if include_row_mapping:
-            invalid_indices = np.flatnonzero(invalid_mask).tolist()
-            invalid_row_indices = [total_seen + i for i in invalid_indices]
-            chunk_meta["invalid_indices"] = invalid_indices
-            chunk_meta["invalid_row_indices"] = invalid_row_indices
-            chunk_meta["index_file"] = index_path.name
+        invalid_indices = np.flatnonzero(invalid_mask).tolist()
+        invalid_row_indices = [total_seen + i for i in invalid_indices]
+        chunk_meta = _chunk_metadata(
+            chunk_idx=chunk_idx,
+            chunk_start_index=total_seen,
+            n_rows=len(mols),
+            n_valid=n_valid,
+            n_invalid=n_invalid,
+            invalid_indices=invalid_indices if include_row_mapping else [],
+            invalid_row_indices=invalid_row_indices if include_row_mapping else [],
+        )
         save_fps(fps, out_path, fmt=fmt, metadata=chunk_meta)
-        if include_row_mapping:
-            with open(index_path, "w", encoding="utf-8") as f:
-                json.dump(
-                    _invalid_index_sidecar(
-                        chunk_idx=chunk_idx,
-                        chunk_start_index=total_seen,
-                        n_rows=len(mols),
-                        n_valid=n_valid,
-                        n_invalid=n_invalid,
-                        invalid_indices=invalid_indices,
-                        invalid_row_indices=invalid_row_indices,
-                    ),
-                    f,
-                    indent=2,
-                )
         print(f"  chunk {chunk_idx:04d}: {n_valid:,} valid, {n_invalid:,} invalid → {out_path.name}")
         written.append(out_path)
         total_seen += len(mols)

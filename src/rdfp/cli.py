@@ -92,7 +92,7 @@ def _add_io_args(p: argparse.ArgumentParser) -> None:
         metavar="N",
         help=(
             "Optional 0-based column index with input IDs. "
-            "Compact index sidecars store invalid row indices only."
+            "Chunk metadata stores invalid row indices only."
         ),
     )
     p.add_argument(
@@ -212,7 +212,7 @@ def _add_fp_args(p: argparse.ArgumentParser) -> None:
         action=argparse.BooleanOptionalAction,
         default=False,
         help=(
-            "Write compact .index.json sidecars with invalid row indices only. "
+            "Write compact invalid-row metadata for each chunk. "
             "Disabled by default to keep outputs lighter."
         ),
     )
