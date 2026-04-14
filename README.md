@@ -39,6 +39,12 @@ Use IDs from a column and keep stable row mapping metadata:
 rdfp data/compounds.smi outputs/fps/ --smiles-col 0 --id-col 1
 ```
 
+Write gzip-compressed NumPy chunks:
+
+```bash
+rdfp examples/chembl_1k.smi outputs/fps_gz/ --format numpy --gzip
+```
+
 Resume a stopped large run:
 
 ```bash
@@ -93,7 +99,8 @@ rdfp fps examples/chembl_1k.smi outputs/fps/ --save-mols outputs/mols/
 - `--id-col N` parse an input ID column if present
 - `--resume` skip existing chunk outputs
 - `--include-row-mapping` include compact invalid-row metadata in each chunk
-- `--format numpy|packed|pickle` (`pickle` default)
+- `--format numpy|packed|pickle` (`packed` default)
+- `--gzip` gzip-compress chunk outputs and JSON metadata
 
 ## Python API
 
@@ -108,7 +115,7 @@ rdfp.smiles_to_fps_chunked(
     fp_type="morgan",
     fp_size=2048,
     radius=2,
-    fmt="pickle",
+    fmt="packed",
     n_jobs=-1,
     chunk_size=100_000,
     include_row_mapping=False,
@@ -118,12 +125,14 @@ rdfp.smiles_to_fps_chunked(
 
 ## Output layout
 
-`pickle` output (default):
+`packed` output (default):
 
 ```
 outputs/fps/
-  fps_0000.pkl
-  fps_0001.pkl
+  fps_0000.npy
+  fps_0000.json
+  fps_0001.npy
+  fps_0001.json
   metadata.json
 ```
 
@@ -131,11 +140,44 @@ Each chunk stores only valid fingerprints in `fps`, and `metadata.json` summariz
 
 If you enable `--include-row-mapping`, each chunk stores compact invalid-row metadata (`invalid_indices` and `invalid_row_indices`) alongside the chunk instead of writing a separate `.index.json` file.
 
+Compressed output with `--gzip`:
+
+```
+outputs/fps_gz/
+  fps_0000.npy.gz
+  fps_0000.json.gz
+  fps_0001.npy.gz
+  fps_0001.json.gz
+  metadata.json.gz
+```
+
+For `numpy` and `packed`, each chunk keeps its compact JSON sidecar (`fps_0000.json` or `fps_0000.json.gz`).
+
+## Storage Benchmark
+
+Reproducible benchmark script:
+
+```bash
+python scripts/benchmark_storage_formats.py --repeats 25 --warmups 2
+```
+
+This benchmark uses `examples/chembl_1k.smi`, computes ECFP4 once up front, and reports storage-only overhead for writing the output files.
+
+| Format | Output size | Processing time |
+|--------|-------------|-----------------|
+| `numpy` | 200.6 KiB | 0.2 ms |
+| `numpy + gzip` | 6.6 KiB | 16.9 ms |
+| `packed` | 25.6 KiB | 0.2 ms |
+| `packed + gzip` | 5.6 KiB | 16.7 ms |
+| `pickle` | 200.6 KiB | 0.1 ms |
+| `pickle + gzip` | 6.6 KiB | 17.6 ms |
+
+On this benchmark, `packed` is the smallest uncompressed format and `packed + gzip` is the smallest overall. `numpy` and `pickle` are effectively tied for uncompressed bit fingerprints because both store the full unpacked `uint8` matrix.
+
 ## Compatibility and packaging
 
 - Repo name stays `rdkit-fp`.
 - Install/import/CLI are centered on `rdfp`.
-- `rdkit_fp` remains as a compatibility alias for existing code.
 
 ## Release flow
 

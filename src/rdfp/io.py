@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import pickle
 from pathlib import Path
@@ -49,6 +50,7 @@ def save_fps(
     path: Path | str,
     fmt: str = "numpy",
     metadata: dict[str, Any] | None = None,
+    compress: bool = False,
 ) -> None:
     """Save a fingerprint array to disk.
 
@@ -58,7 +60,8 @@ def save_fps(
         Array of shape ``(n, fp_size)``.
     path:
         Output file path.  The extension should match ``fmt``:
-        ``.npy`` for numpy/packed, ``.pkl`` for pickle.
+        ``.npy`` for numpy/packed, ``.pkl`` for pickle.  Add ``.gz`` or pass
+        ``compress=True`` for gzip-compressed output.
     fmt:
         - ``"numpy"``  – plain ``np.save`` (uint8 for bits, int32 for counts).
         - ``"packed"`` – ``np.packbits`` then ``np.save`` (bits only, uint8).
@@ -66,14 +69,21 @@ def save_fps(
     metadata:
         Extra metadata stored alongside the array (for ``"pickle"`` format and
         as a companion ``<path>.json`` file for numpy/packed).
+    compress:
+        Gzip-compress the output file and any JSON sidecar.  When true, callers
+        should typically use ``.gz`` output paths (for example ``.npy.gz`` or
+        ``.pkl.gz``).
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    if compress and path.suffix != ".gz":
+        path = path.with_name(f"{path.name}.gz")
 
     if fmt == "numpy":
-        np.save(path, fps)
+        with _open_binary(path, "wb") as f:
+            np.save(f, fps)
         if metadata:
-            _save_json(metadata, path.with_suffix(".json"))
+            _save_json(metadata, _companion_json_path(path))
 
     elif fmt == "packed":
         if not np.issubdtype(fps.dtype, np.unsignedinteger) and not np.issubdtype(
@@ -85,13 +95,14 @@ def save_fps(
                 "Packed format requires binary fingerprints containing only 0/1 values."
             )
         packed = pack_fps(fps.astype(np.uint8, copy=False))
-        np.save(path, packed)
+        with _open_binary(path, "wb") as f:
+            np.save(f, packed)
         if metadata:
-            _save_json(metadata, path.with_suffix(".json"))
+            _save_json(metadata, _companion_json_path(path))
 
     elif fmt == "pickle":
         payload: dict[str, Any] = {"fps": fps, **(metadata or {})}
-        with open(path, "wb") as f:
+        with _open_binary(path, "wb") as f:
             pickle.dump(payload, f, protocol=pickle.HIGHEST_PROTOCOL)
 
     else:
@@ -115,23 +126,25 @@ def load_fps(
     path = Path(path)
 
     if fmt == "numpy":
-        fps = np.load(path)
-        meta = _load_json_if_exists(path.with_suffix(".json"))
+        with _open_binary(path, "rb") as f:
+            fps = np.load(f)
+        meta = _load_json_if_exists(_companion_json_path(path))
         return fps, meta
 
     elif fmt == "packed":
-        packed = np.load(path)
-        meta = _load_json_if_exists(path.with_suffix(".json"))
+        with _open_binary(path, "rb") as f:
+            packed = np.load(f)
+        meta = _load_json_if_exists(_companion_json_path(path))
         n_feat = (
             n_features
             or meta.get("n_features")
-            or _load_json_if_exists(path.parent / "metadata.json").get("fp_size")
+            or _load_json_if_exists(_metadata_path(path.parent, compressed=path.suffix == ".gz")).get("fp_size")
         )
         fps = unpack_fps(packed, n_features=n_feat)
         return fps, meta
 
     elif fmt == "pickle":
-        with open(path, "rb") as f:
+        with _open_binary(path, "rb") as f:
             payload = pickle.load(f)
         fps = payload.pop("fps")
         return fps, payload
@@ -145,15 +158,44 @@ def load_fps(
 # ---------------------------------------------------------------------------
 
 
+def _open_binary(path: Path, mode: str):
+    if path.suffix == ".gz":
+        return gzip.open(path, mode)
+    return open(path, mode)
+
+
+def _open_text(path: Path, mode: str):
+    if path.suffix == ".gz":
+        return gzip.open(path, mode, encoding="utf-8")
+    return open(path, mode, encoding="utf-8")
+
+
+def _companion_json_path(path: Path) -> Path:
+    if path.suffix == ".gz":
+        return path.with_suffix("").with_suffix(".json.gz")
+    return path.with_suffix(".json")
+
+
+def _metadata_path(directory: Path, *, compressed: bool) -> Path:
+    return directory / ("metadata.json.gz" if compressed else "metadata.json")
+
+
+def _alternate_json_path(path: Path) -> Path:
+    if path.suffix == ".gz":
+        return path.with_suffix("")
+    return path.with_suffix(f"{path.suffix}.gz")
+
+
 def _save_json(data: dict, path: Path) -> None:
-    with open(path, "w", encoding="utf-8") as f:
+    with _open_text(path, "wt") as f:
         json.dump(data, f, indent=2, default=_json_default)
 
 
 def _load_json_if_exists(path: Path) -> dict[str, Any]:
-    if path.exists():
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
+    for candidate in (path, _alternate_json_path(path)):
+        if candidate.exists():
+            with _open_text(candidate, "rt") as f:
+                return json.load(f)
     return {}
 
 

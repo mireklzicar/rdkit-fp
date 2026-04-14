@@ -33,11 +33,12 @@ dev = [
 rdfp = "rdfp.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/rdfp", "src/rdkit_fp"]
+packages = ["src/rdfp"]
 
 [tool.hatch.build.targets.sdist]
 include = [
     "src",
+    "scripts",
     "examples",
     "tests",
     "README.md",

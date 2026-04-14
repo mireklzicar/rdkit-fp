@@ -191,14 +191,24 @@ def _add_fp_args(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--format",
         choices=["numpy", "packed", "pickle"],
-        default="pickle",
+        default="packed",
         dest="fmt",
         help=(
             "Output format: "
             "numpy (.npy, uint8/int32), "
             "packed (.npy, bitpacked uint8, bits only), "
             "pickle (.pkl, dict with metadata). "
-            "Default: pickle."
+            "Default: packed."
+        ),
+    )
+    p.add_argument(
+        "--gzip",
+        "--compress",
+        action="store_true",
+        dest="compress",
+        help=(
+            "Gzip-compress fingerprint chunks and JSON metadata "
+            "(.npy.gz/.pkl.gz/.json.gz)."
         ),
     )
     p.add_argument(
@@ -358,6 +368,7 @@ def _cmd_fps(args: argparse.Namespace) -> int:
         resume=args.resume,
         progress=not args.no_progress,
         name_prefix=args.name_prefix,
+        compress=args.compress,
         **gen_kwargs,
     )
     return 0
@@ -444,6 +455,7 @@ def _cmd_fps_from_mols(args: argparse.Namespace) -> int:
         resume=args.resume,
         progress=not args.no_progress,
         name_prefix=args.name_prefix,
+        compress=args.compress,
         **gen_kwargs,
     )
     return 0
@@ -511,6 +523,7 @@ def _cmd_demo(args: argparse.Namespace) -> int:
         resume=False,
         progress=not args.no_progress,
         name_prefix="fps",
+        compress=args.compress,
         radius=args.radius,
         include_chirality=args.include_chirality,
     )

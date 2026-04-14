@@ -9,6 +9,7 @@ smiles_to_fps_chunked   Full pipeline with chunked computation and disk saving.
 
 from __future__ import annotations
 
+import gzip
 import json
 import pickle
 import warnings
@@ -26,11 +27,11 @@ from rdfp.io import save_fps
 from rdfp.mols import load_mols, save_mols, smiles_to_mols
 
 
-def _ext_for_format(fmt: str) -> str:
+def _ext_for_format(fmt: str, compress: bool = False) -> str:
     if fmt in ("numpy", "packed"):
-        return ".npy"
+        return ".npy.gz" if compress else ".npy"
     if fmt == "pickle":
-        return ".pkl"
+        return ".pkl.gz" if compress else ".pkl"
     raise ValueError(f"Unknown format {fmt!r}. Choose from: numpy, packed, pickle")
 
 
@@ -93,14 +94,26 @@ def _load_existing_chunk_meta(path: Path, fmt: str) -> dict | None:
     if not path.exists():
         return None
     if fmt == "pickle":
-        with open(path, "rb") as f:
+        with (
+            gzip.open(path, "rb")
+            if path.suffix == ".gz"
+            else open(path, "rb")
+        ) as f:
             payload = pickle.load(f)
         payload.pop("fps", None)
         return payload
-    meta_path = path.with_suffix(".json")
+    meta_path = (
+        path.with_suffix("").with_suffix(".json.gz")
+        if path.suffix == ".gz"
+        else path.with_suffix(".json")
+    )
     if not meta_path.exists():
         return None
-    with open(meta_path, encoding="utf-8") as f:
+    with (
+        gzip.open(meta_path, "rt", encoding="utf-8")
+        if meta_path.suffix == ".gz"
+        else open(meta_path, encoding="utf-8")
+    ) as f:
         return json.load(f)
 
 
@@ -274,12 +287,13 @@ def smiles_to_fps_chunked(
     n_jobs: int = -1,
     sanitize: bool = True,
     chunk_size: int = 100_000,
-    fmt: str = "pickle",
+    fmt: str = "packed",
     save_mols_dir: Path | str | None = None,
     include_row_mapping: bool = False,
     resume: bool = False,
     progress: bool = True,
     name_prefix: str = "fps",
+    compress: bool = False,
     **kwargs,
 ) -> list[Path]:
     """Compute fingerprints in chunks and save results to disk.
@@ -308,7 +322,7 @@ def smiles_to_fps_chunked(
     chunk_size:
         Number of molecules per chunk (default 100 000).
     fmt:
-        Output format: ``"numpy"``, ``"packed"``, or ``"pickle"`` (default).
+        Output format: ``"numpy"``, ``"packed"`` (default), or ``"pickle"``.
     save_mols_dir:
         If given, also save each chunk's Mol objects as
         ``{save_mols_dir}/mols_NNNN.pkl``.
@@ -322,6 +336,8 @@ def smiles_to_fps_chunked(
         Show progress bars.
     name_prefix:
         Prefix for output chunk file names.
+    compress:
+        Gzip-compress chunk outputs and JSON metadata.
     **kwargs:
         Extra generator kwargs (e.g. ``radius=3``).
 
@@ -350,7 +366,7 @@ def smiles_to_fps_chunked(
 
         chunk_start = records_chunk[0][0] if records_chunk else 0
         smiles_chunk = [rec[1] for rec in records_chunk]
-        out_path = output_dir / f"{name_prefix}_{idx:04d}{_ext_for_format(fmt)}"
+        out_path = output_dir / f"{name_prefix}_{idx:04d}{_ext_for_format(fmt, compress)}"
         if resume and out_path.exists():
             existing_meta = _load_existing_chunk_meta(out_path, fmt)
             if existing_meta and {"n_valid", "n_invalid"} <= set(existing_meta):
@@ -443,7 +459,7 @@ def smiles_to_fps_chunked(
             invalid_indices=invalid_rel_idx if include_row_mapping else [],
             invalid_row_indices=invalid_row_idx if include_row_mapping else [],
         )
-        save_fps(fps, out_path, fmt=fmt, metadata=chunk_meta)
+        save_fps(fps, out_path, fmt=fmt, metadata=chunk_meta, compress=compress)
 
         print(
             f"  chunk {idx:04d}: {len(smiles_chunk):,} SMILES → "
@@ -478,7 +494,12 @@ def smiles_to_fps_chunked(
         "n_jobs": n_jobs,
         **dict(kwargs_frozen),
     }
-    with open(output_dir / "metadata.json", "w", encoding="utf-8") as f:
+    metadata_path = output_dir / ("metadata.json.gz" if compress else "metadata.json")
+    with (
+        gzip.open(metadata_path, "wt", encoding="utf-8")
+        if compress
+        else open(metadata_path, "w", encoding="utf-8")
+    ) as f:
         json.dump(metadata, f, indent=2)
     print(
         f"\nDone. {total_valid + total_invalid:,} SMILES processed → "
@@ -500,11 +521,12 @@ def fps_from_mol_files(
     fp_size: int = 2048,
     count: bool = False,
     n_jobs: int = -1,
-    fmt: str = "pickle",
+    fmt: str = "packed",
     include_row_mapping: bool = False,
     resume: bool = False,
     progress: bool = True,
     name_prefix: str = "fps",
+    compress: bool = False,
     **kwargs,
 ) -> list[Path]:
     """Compute fingerprints from a sequence of pickled Mol chunk files.
@@ -529,7 +551,7 @@ def fps_from_mol_files(
     total_seen = 0
 
     for chunk_idx, mol_file in enumerate(mol_files):
-        out_path = output_dir / f"{name_prefix}_{chunk_idx:04d}{_ext_for_format(fmt)}"
+        out_path = output_dir / f"{name_prefix}_{chunk_idx:04d}{_ext_for_format(fmt, compress)}"
         if resume and out_path.exists():
             existing_meta = _load_existing_chunk_meta(out_path, fmt)
             if existing_meta and {"n_valid", "n_invalid"} <= set(existing_meta):
@@ -585,7 +607,7 @@ def fps_from_mol_files(
             invalid_indices=invalid_indices if include_row_mapping else [],
             invalid_row_indices=invalid_row_indices if include_row_mapping else [],
         )
-        save_fps(fps, out_path, fmt=fmt, metadata=chunk_meta)
+        save_fps(fps, out_path, fmt=fmt, metadata=chunk_meta, compress=compress)
         print(f"  chunk {chunk_idx:04d}: {n_valid:,} valid, {n_invalid:,} invalid → {out_path.name}")
         written.append(out_path)
         total_seen += len(mols)
