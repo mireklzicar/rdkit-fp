@@ -49,7 +49,7 @@ def test_pattern_count_warns_and_falls_back_to_bits() -> None:
     assert "do not support count mode" in str(caught[0].message)
 
 
-def test_chunked_outputs_include_row_mapping(tmp_path: Path) -> None:
+def test_chunked_outputs_include_compact_invalid_sidecars(tmp_path: Path) -> None:
     smiles = [(0, "CCO", "a"), (1, "bad_smiles", "b"), (2, "O", "c")]
     out_dir = tmp_path / "fps_chunked"
     rdfp.smiles_to_fps_chunked(
@@ -60,6 +60,7 @@ def test_chunked_outputs_include_row_mapping(tmp_path: Path) -> None:
         chunk_size=2,
         n_jobs=1,
         fmt="pickle",
+        include_row_mapping=True,
         progress=False,
     )
 
@@ -75,11 +76,45 @@ def test_chunked_outputs_include_row_mapping(tmp_path: Path) -> None:
     assert meta1["chunk_start_index"] == 2
     assert meta1["invalid_indices"] == []
     assert top["include_row_mapping"] is True
-    assert sidecar0["rows"] == [
-        {"row_idx": 0, "id": "a", "valid": True},
-        {"row_idx": 1, "id": "b", "valid": False},
-    ]
-    assert sidecar1["rows"] == [{"row_idx": 2, "id": "c", "valid": True}]
+    assert sidecar0 == {
+        "chunk_idx": 0,
+        "chunk_start_index": 0,
+        "n_rows": 2,
+        "n_valid": 1,
+        "n_invalid": 1,
+        "invalid_indices": [1],
+        "invalid_row_indices": [1],
+    }
+    assert sidecar1 == {
+        "chunk_idx": 1,
+        "chunk_start_index": 2,
+        "n_rows": 1,
+        "n_valid": 1,
+        "n_invalid": 0,
+        "invalid_indices": [],
+        "invalid_row_indices": [],
+    }
+
+
+def test_chunked_outputs_skip_sidecars_by_default(tmp_path: Path) -> None:
+    out_dir = tmp_path / "fps_chunked_default"
+    rdfp.smiles_to_fps_chunked(
+        ["CCO", "bad_smiles"],
+        output_dir=out_dir,
+        fp_type="morgan",
+        fp_size=128,
+        chunk_size=2,
+        n_jobs=1,
+        fmt="pickle",
+        progress=False,
+    )
+
+    assert (out_dir / "metadata.json").exists()
+    assert not (out_dir / "fps_0000.index.json").exists()
+
+    _, meta = rdfp.load_fps(out_dir / "fps_0000.pkl", fmt="pickle")
+    assert meta["n_invalid"] == 1
+    assert "invalid_indices" not in meta
 
 
 def test_fps_from_mols_count_empty_chunk_dtype(tmp_path: Path) -> None:
@@ -95,6 +130,7 @@ def test_fps_from_mols_count_empty_chunk_dtype(tmp_path: Path) -> None:
         count=True,
         n_jobs=1,
         fmt="pickle",
+        include_row_mapping=True,
         progress=False,
     )
     fps, meta = rdfp.load_fps(out_dir / "fps_0000.pkl", fmt="pickle")

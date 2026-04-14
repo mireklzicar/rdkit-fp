@@ -67,3 +67,5 @@ def test_cli_default_shortcut_without_subcommand(tmp_path: Path) -> None:
     )
     assert proc.returncode == 0
     assert (out_dir / "fps_0000.pkl").exists()
+    assert (out_dir / "metadata.json").exists()
+    assert not (out_dir / "fps_0000.index.json").exists()

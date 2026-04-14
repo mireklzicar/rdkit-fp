@@ -72,6 +72,27 @@ def _index_sidecar_path(output_dir: Path, name_prefix: str, chunk_idx: int) -> P
     return output_dir / f"{name_prefix}_{chunk_idx:04d}.index.json"
 
 
+def _invalid_index_sidecar(
+    *,
+    chunk_idx: int,
+    chunk_start_index: int,
+    n_rows: int,
+    n_valid: int,
+    n_invalid: int,
+    invalid_indices: list[int],
+    invalid_row_indices: list[int],
+) -> dict[str, int | list[int]]:
+    return {
+        "chunk_idx": chunk_idx,
+        "chunk_start_index": chunk_start_index,
+        "n_rows": n_rows,
+        "n_valid": n_valid,
+        "n_invalid": n_invalid,
+        "invalid_indices": invalid_indices,
+        "invalid_row_indices": invalid_row_indices,
+    }
+
+
 def _load_existing_chunk_meta(path: Path, fmt: str) -> dict | None:
     if not path.exists():
         return None
@@ -259,7 +280,7 @@ def smiles_to_fps_chunked(
     chunk_size: int = 100_000,
     fmt: str = "pickle",
     save_mols_dir: Path | str | None = None,
-    include_row_mapping: bool = True,
+    include_row_mapping: bool = False,
     resume: bool = False,
     progress: bool = True,
     name_prefix: str = "fps",
@@ -296,9 +317,8 @@ def smiles_to_fps_chunked(
         If given, also save each chunk's Mol objects as
         ``{save_mols_dir}/mols_NNNN.pkl``.
     include_row_mapping:
-        Include per-chunk row mapping metadata (``chunk_start_index`` and
-        ``invalid_indices``) so valid fingerprint rows can be mapped back to
-        input row indices.
+        Write compact per-chunk invalid row metadata and ``.index.json``
+        sidecars. Disabled by default to minimize output size.
     resume:
         Skip chunks whose output file already exists and contains metadata with
         ``n_valid``/``n_invalid``.
@@ -417,9 +437,7 @@ def smiles_to_fps_chunked(
             dtype = np.int32 if count else np.uint8
             fps = np.empty((0, fp_size), dtype=dtype)
 
-        valid_rel_idx = np.flatnonzero(~invalid_mask).tolist()
         invalid_rel_idx = np.flatnonzero(invalid_mask).tolist()
-        valid_row_idx = [records_chunk[i][0] for i in valid_rel_idx]
         invalid_row_idx = [records_chunk[i][0] for i in invalid_rel_idx]
 
         chunk_meta = {
@@ -435,31 +453,23 @@ def smiles_to_fps_chunked(
             **dict(kwargs_frozen),
         }
         if include_row_mapping:
-            chunk_meta["valid_indices"] = valid_rel_idx
             chunk_meta["invalid_indices"] = invalid_rel_idx
-            chunk_meta["valid_row_indices"] = valid_row_idx
             chunk_meta["invalid_row_indices"] = invalid_row_idx
             chunk_meta["index_file"] = index_path.name
         save_fps(fps, out_path, fmt=fmt, metadata=chunk_meta)
 
         if include_row_mapping:
-            rows = [
-                {
-                    "row_idx": row_idx,
-                    "id": item_id,
-                    "valid": not bool(is_invalid),
-                }
-                for (row_idx, _, item_id), is_invalid in zip(
-                    records_chunk, invalid_mask, strict=False
-                )
-            ]
             with open(index_path, "w", encoding="utf-8") as f:
                 json.dump(
-                    {
-                        "chunk_idx": idx,
-                        "chunk_start_index": chunk_start,
-                        "rows": rows,
-                    },
+                    _invalid_index_sidecar(
+                        chunk_idx=idx,
+                        chunk_start_index=chunk_start,
+                        n_rows=len(records_chunk),
+                        n_valid=n_valid,
+                        n_invalid=n_invalid,
+                        invalid_indices=invalid_rel_idx,
+                        invalid_row_indices=invalid_row_idx,
+                    ),
                     f,
                     indent=2,
                 )
@@ -520,7 +530,7 @@ def fps_from_mol_files(
     count: bool = False,
     n_jobs: int = -1,
     fmt: str = "pickle",
-    include_row_mapping: bool = True,
+    include_row_mapping: bool = False,
     resume: bool = False,
     progress: bool = True,
     name_prefix: str = "fps",
@@ -608,32 +618,24 @@ def fps_from_mol_files(
             **dict(kwargs_frozen),
         }
         if include_row_mapping:
-            chunk_meta["invalid_indices"] = np.flatnonzero(invalid_mask).tolist()
-            chunk_meta["valid_indices"] = np.flatnonzero(~invalid_mask).tolist()
-            chunk_meta["invalid_row_indices"] = [
-                total_seen + i for i in np.flatnonzero(invalid_mask).tolist()
-            ]
-            chunk_meta["valid_row_indices"] = [
-                total_seen + i for i in np.flatnonzero(~invalid_mask).tolist()
-            ]
+            invalid_indices = np.flatnonzero(invalid_mask).tolist()
+            invalid_row_indices = [total_seen + i for i in invalid_indices]
+            chunk_meta["invalid_indices"] = invalid_indices
+            chunk_meta["invalid_row_indices"] = invalid_row_indices
             chunk_meta["index_file"] = index_path.name
         save_fps(fps, out_path, fmt=fmt, metadata=chunk_meta)
         if include_row_mapping:
-            rows = [
-                {
-                    "row_idx": total_seen + i,
-                    "id": None,
-                    "valid": not bool(is_invalid),
-                }
-                for i, is_invalid in enumerate(invalid_mask)
-            ]
             with open(index_path, "w", encoding="utf-8") as f:
                 json.dump(
-                    {
-                        "chunk_idx": chunk_idx,
-                        "chunk_start_index": total_seen,
-                        "rows": rows,
-                    },
+                    _invalid_index_sidecar(
+                        chunk_idx=chunk_idx,
+                        chunk_start_index=total_seen,
+                        n_rows=len(mols),
+                        n_valid=n_valid,
+                        n_invalid=n_invalid,
+                        invalid_indices=invalid_indices,
+                        invalid_row_indices=invalid_row_indices,
+                    ),
                     f,
                     indent=2,
                 )

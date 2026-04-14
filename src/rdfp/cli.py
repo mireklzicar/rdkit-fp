@@ -90,7 +90,10 @@ def _add_io_args(p: argparse.ArgumentParser) -> None:
         type=int,
         default=None,
         metavar="N",
-        help="Optional 0-based column index with input IDs for index sidecars.",
+        help=(
+            "Optional 0-based column index with input IDs. "
+            "Compact index sidecars store invalid row indices only."
+        ),
     )
     p.add_argument(
         "--sep",
@@ -207,10 +210,10 @@ def _add_fp_args(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--include-row-mapping",
         action=argparse.BooleanOptionalAction,
-        default=True,
+        default=False,
         help=(
-            "Write row/ID mapping metadata and .index.json sidecars per chunk. "
-            "Disable to reduce metadata size."
+            "Write compact .index.json sidecars with invalid row indices only. "
+            "Disabled by default to keep outputs lighter."
         ),
     )
 
@@ -504,7 +507,7 @@ def _cmd_demo(args: argparse.Namespace) -> int:
         sanitize=True,
         chunk_size=args.chunk_size,
         fmt=args.fmt,
-        include_row_mapping=True,
+        include_row_mapping=args.include_row_mapping,
         resume=False,
         progress=not args.no_progress,
         name_prefix="fps",

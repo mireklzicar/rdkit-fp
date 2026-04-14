@@ -90,9 +90,9 @@ rdfp fps examples/chembl_1k.smi outputs/fps/ --save-mols outputs/mols/
 - `--chunk` (alias of `--chunk-size`)
 - `--preset ecfp4|ecfp6|rdkit|ap|tt|pattern`
 - `--input-smiles-col` (alias of `--smiles-col`)
-- `--id-col N` include IDs in `.index.json` sidecars
+- `--id-col N` parse an input ID column if present
 - `--resume` skip existing chunk outputs
-- `--no-include-row-mapping` disable row/ID mapping sidecars and mapping metadata
+- `--include-row-mapping` opt in to compact invalid-row `.index.json` sidecars
 - `--format numpy|packed|pickle` (`pickle` default)
 
 ## Python API
@@ -111,7 +111,7 @@ rdfp.smiles_to_fps_chunked(
     fmt="pickle",
     n_jobs=-1,
     chunk_size=100_000,
-    include_row_mapping=True,
+    include_row_mapping=False,
     resume=True,
 )
 ```
@@ -123,13 +123,13 @@ rdfp.smiles_to_fps_chunked(
 ```
 outputs/fps/
   fps_0000.pkl
-  fps_0000.index.json   <- row_idx / id / valid per input row in chunk
   fps_0001.pkl
-  fps_0001.index.json
   metadata.json
 ```
 
-Each chunk stores only valid fingerprints in `fps`; mapping metadata + sidecars preserve provenance and failed rows.
+Each chunk stores only valid fingerprints in `fps`, and `metadata.json` summarizes totals for the whole run.
+
+If you enable `--include-row-mapping`, each chunk also gets a compact `.index.json` sidecar that records only invalid row positions plus per-chunk valid/invalid counts.
 
 ## Compatibility and packaging
 
