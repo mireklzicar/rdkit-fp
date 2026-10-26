@@ -113,8 +113,15 @@ def load_fps(
     path: Path | str,
     fmt: str = "numpy",
     n_features: int | None = None,
+    *,
+    unpack: bool = True,
+    mmap_mode: str | None = None,
 ) -> tuple[NDArray, dict[str, Any]]:
     """Load fingerprints from disk.
+
+    For packed input, ``unpack=False`` preserves packed bytes. Set
+    ``mmap_mode="r"`` to map an uncompressed NumPy file without reading it all
+    into RAM. Gzip and pickle cannot be memory-mapped.
 
     Returns
     -------
@@ -124,23 +131,31 @@ def load_fps(
         Dict of companion metadata (empty if none was saved).
     """
     path = Path(path)
+    if mmap_mode is not None and (path.suffix == ".gz" or fmt == "pickle"):
+        raise ValueError("mmap_mode requires an uncompressed numpy/packed file")
 
     if fmt == "numpy":
-        with _open_binary(path, "rb") as f:
-            fps = np.load(f)
+        if mmap_mode is not None:
+            fps = np.load(path, mmap_mode=mmap_mode, allow_pickle=False)
+        else:
+            with _open_binary(path, "rb") as f:
+                fps = np.load(f, allow_pickle=False)
         meta = _load_json_if_exists(_companion_json_path(path))
         return fps, meta
 
     elif fmt == "packed":
-        with _open_binary(path, "rb") as f:
-            packed = np.load(f)
+        if mmap_mode is not None:
+            packed = np.load(path, mmap_mode=mmap_mode, allow_pickle=False)
+        else:
+            with _open_binary(path, "rb") as f:
+                packed = np.load(f, allow_pickle=False)
         meta = _load_json_if_exists(_companion_json_path(path))
         n_feat = (
             n_features
             or meta.get("n_features")
             or _load_json_if_exists(_metadata_path(path.parent, compressed=path.suffix == ".gz")).get("fp_size")
         )
-        fps = unpack_fps(packed, n_features=n_feat)
+        fps = unpack_fps(packed, n_features=n_feat) if unpack else packed
         return fps, meta
 
     elif fmt == "pickle":

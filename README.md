@@ -183,3 +183,47 @@ On this benchmark, `packed` is the smallest uncompressed format and `packed + gz
 
 - CI runs on pushes/PRs to `main`.
 - PyPI publish runs from tags matching `v*` (for example `v0.1.1`).
+
+### Streaming packed batches
+
+For a consumer such as BBLean, generate packed bytes directly without writing an
+intermediate fingerprint collection. Workers pack each small block before it
+crosses the process boundary; the iterator only consumes one batch at a time.
+This API supports bit fingerprints, not count fingerprints.
+
+```python
+from rdfp import iter_smiles_records, iter_packed_batches
+
+records = iter_smiles_records("molecules.csv.gz", sep=",", id_col=1)
+for batch in iter_packed_batches(records, n_jobs=14, batch_size=100_000,
+                                radius=2, include_chirality=False):
+    # ECFP4, 2048 bits: uint8 array of shape (n_valid, 256), big bit order.
+    tree.fit(batch.fps)  # caller-created BBLean tree; rdfp does not depend on it
+    # batch.valid_rows and batch.valid_ids follow fingerprint order.
+```
+
+Explicit separators use CSV quoting, including commas inside CXSMILES or IDs.
+`batch.source_rows`, `batch.ids`, and `batch.valid_mask` preserve invalid records
+as well as successful ones. Source rows use uint64. Inputs may also be a
+caller-owned text stream or an iterable of `(source_row, smiles, id)` records.
+
+To retain restartable fingerprint shards, add `checkpoint_dir="fingerprints"`
+and an immutable `source_id` (for example an object key and its ETag). Restart
+with `resume=True` and the same input. Batch directories are committed atomically;
+resume checks configuration, RDKit version, input digests, output checksums, and
+row mapping. It re-reads input records but avoids recalculating completed batches.
+`completion.json` is only written after the iterator is exhausted. Use one writer
+per directory; directory rename/fsync semantics assume a local POSIX filesystem.
+
+**A fingerprint checkpoint is not a clustering checkpoint.** Resumed batches are
+all yielded again. Either rebuild a fresh consumer from those batches, or restore
+its saved state and skip exactly the batch indices it has committed. Do not feed
+restored batches into an already fitted tree without tracking consumer progress.
+
+`load_packed_batch(directory)` validates and memory-maps a committed batch. For
+older packed `.npy` outputs, use `load_fps(path, fmt="packed", unpack=False,
+mmap_mode="r")`. The default `load_fps` behavior still returns expanded bits.
+
+Streaming bounds fingerprint-buffer memory. It does not bound a consumer's
+clustering tree or membership storage, and downstream exact similarity search
+still needs individual fingerprints somewhere (or must regenerate them).

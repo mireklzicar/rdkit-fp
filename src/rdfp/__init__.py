@@ -19,10 +19,14 @@ from rdfp.mols import (
     smiles_to_mols,
     smiles_to_mols_chunked,
 )
+from rdfp.streaming import PackedBatch, iter_packed_batches, load_packed_batch
 
 __version__ = "0.1.0"
 
 __all__ = [
+    "PackedBatch",
+    "iter_packed_batches",
+    "load_packed_batch",
     # generators
     "SUPPORTED_FP_TYPES",
     "make_generator",

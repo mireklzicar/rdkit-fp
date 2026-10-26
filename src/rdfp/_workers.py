@@ -98,3 +98,17 @@ def compute_fp_from_smiles(
     if count:
         return gen.GetCountFingerprintAsNumPy(mol).astype(np.int32, copy=False)
     return gen.GetFingerprintAsNumPy(mol)
+
+
+def compute_packed_block(records, fp_type, fp_size, sanitize, kwargs_frozen):
+    """Pack in the worker; never transfer a batch of expanded bits to the parent."""
+    valid = np.zeros(len(records), dtype=bool)
+    packed = np.empty((len(records), (fp_size + 7) // 8), dtype=np.uint8)
+    n = 0
+    for i, smi in enumerate(records):
+        fp = compute_fp_from_smiles(smi, fp_type, fp_size, False, sanitize, kwargs_frozen)
+        if fp is not None:
+            packed[n] = np.packbits(fp, bitorder="big")
+            valid[i] = True
+            n += 1
+    return packed[:n].copy(), valid

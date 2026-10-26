@@ -10,6 +10,7 @@ iter_smiles_file    Iterate over SMILES from a .smi / .csv file.
 
 from __future__ import annotations
 
+import csv
 import gzip
 import pickle
 from contextlib import nullcontext
@@ -137,36 +138,43 @@ def iter_smiles_records(
 ) -> Iterator[tuple[int, str, str | None]]:
     """Iterate input records as ``(row_idx, smiles, id)``.
 
+    Accepts a path or caller-owned text stream. With an explicit single-character
+    separator, use CSV quoting rules (including quoted CXSMILES and multiline
+    fields). With sep=None retain whitespace splitting for traditional SMI files.
+
     ``row_idx`` is the 0-based index over yielded rows after optional header
     handling, making it stable for fingerprint-to-input mapping.
     """
-    path = Path(path)
+    if smiles_col < 0 or (id_col is not None and id_col < 0):
+        raise ValueError("Column indices must be nonnegative")
+    if limit is not None and limit < 0:
+        raise ValueError("limit must be nonnegative")
+    if sep is not None and len(sep) != 1:
+        raise ValueError("sep must be one character or None")
+    if limit == 0:
+        return
     yielded = 0
-    with _open_text(path) as f:
-        first_line = f.readline()
-        if not first_line:
-            return
-
-        if skip_header is None:
-            first_tok = first_line.split(sep)[smiles_col].strip().lower()
-            skip_header = first_tok in ("smiles", "smi", "canonical_smiles")
-
-        if not skip_header:
-            record = _parse_record(
-                first_line, smiles_col=smiles_col, id_col=id_col, sep=sep
-            )
-            if record is not None:
-                yield yielded, record[0], record[1]
-                yielded += 1
-
-        for line in f:
+    # File-like inputs are caller-owned; useful for gzip/S3 streams.
+    context = nullcontext(path) if hasattr(path, "read") else _open_text(Path(path))
+    with context as f:
+        rows = csv.reader(f, delimiter=sep) if sep is not None else (line.split() for line in f)
+        first = True
+        for toks in rows:
+            if len(toks) <= smiles_col or not toks[smiles_col].strip():
+                continue
+            if first:
+                first = False
+                header = skip_header
+                if header is None:
+                    header = toks[smiles_col].strip().lower() in ("smiles", "smi", "canonical_smiles")
+                if header:
+                    continue
+            smi = toks[smiles_col].strip()
+            item_id = toks[id_col].strip() or None if id_col is not None and len(toks) > id_col else None
+            yield yielded, smi, item_id
+            yielded += 1
             if limit is not None and yielded >= limit:
                 return
-            record = _parse_record(line, smiles_col=smiles_col, id_col=id_col, sep=sep)
-            if record is None:
-                continue
-            yield yielded, record[0], record[1]
-            yielded += 1
 
 
 def count_smiles_file(
@@ -182,8 +190,8 @@ def count_smiles_file(
 
 def _open_text(path: Path):
     if path.suffix == ".gz":
-        return gzip.open(path, "rt", encoding="utf-8")
-    return open(path, encoding="utf-8")
+        return gzip.open(path, "rt", encoding="utf-8", newline="")
+    return open(path, encoding="utf-8", newline="")
 
 
 def _parse_record(
